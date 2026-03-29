@@ -7,6 +7,7 @@ shift || true
 CONTAINER_NAME="${CONTAINER_NAME:-}"
 CONTAINER_BRIDGE_HOST="${CONTAINER_BRIDGE_HOST:-}"
 BRIDGE_PORT="${BRIDGE_PORT:-4142}"
+PUBLIC_BRIDGE_ORIGIN="${CHATGPT_PROVIDER_PUBLIC_ORIGIN:-}"
 TASK_NAME="Agent0ChatGPTProviderPlugin"
 LEGACY_TASK_NAME="AgentZeroChatGPTAuthBridge"
 
@@ -275,27 +276,25 @@ resolve_container_bridge_host() {
 
 new_staged_plugin() {
   local api_base="$1"
+  local bridge_origin="$2"
   rm -rf "$STAGED_PLUGIN"
   mkdir -p "$STAGED_PLUGIN"
   cp -R "$PLUGIN_SOURCE"/. "$STAGED_PLUGIN"/
-  cat >"$STAGED_PLUGIN/conf/model_providers.yaml" <<EOF
-chat:
-  chatgpt_subscription_direct:
-    name: ChatGPT Provider Plugin
-    litellm_provider: openai
-    models_list:
-      endpoint_url: "/models"
-    kwargs:
-      api_base: $api_base
-EOF
+  node -e "const fs=require('fs');const files=['$STAGED_PLUGIN/conf/model_providers.yaml','$STAGED_PLUGIN/webui/config.html'];for(const file of files){let text=fs.readFileSync(file,'utf8');text=text.replaceAll('__CHATGPT_PROVIDER_API_BASE__','$api_base').replaceAll('__CHATGPT_PROVIDER_BRIDGE_ORIGIN__','$bridge_origin');fs.writeFileSync(file,text);}"
 }
 
 install_plugin() {
-  local resolved_container_name bridge_host api_base
+  local resolved_container_name bridge_host api_base bridge_origin
   resolved_container_name="$(resolve_container_name)"
-  bridge_host="$(resolve_container_bridge_host "$resolved_container_name")"
-  api_base="http://$bridge_host:$BRIDGE_PORT/v1"
-  new_staged_plugin "$api_base"
+  if [[ -n "$PUBLIC_BRIDGE_ORIGIN" ]]; then
+    bridge_origin="${PUBLIC_BRIDGE_ORIGIN%/}"
+    api_base="$bridge_origin/v1"
+  else
+    bridge_host="$(resolve_container_bridge_host "$resolved_container_name")"
+    api_base="http://$bridge_host:$BRIDGE_PORT/v1"
+    bridge_origin="http://localhost:$BRIDGE_PORT"
+  fi
+  new_staged_plugin "$api_base" "$bridge_origin"
 
   docker exec "$resolved_container_name" sh -lc "rm -rf $PLUGIN_TARGET" >/dev/null
   docker cp "$STAGED_PLUGIN" "${resolved_container_name}:$PLUGIN_TARGET"
@@ -314,6 +313,10 @@ remove_plugin() {
 }
 
 bootstrap_bridge() {
+  if [[ -n "$PUBLIC_BRIDGE_ORIGIN" ]]; then
+    echo "Hosted bridge mode enabled. No local bridge or autostart was installed."
+    return
+  fi
   start_bridge
   sleep 1
   install_autostart
@@ -321,11 +324,17 @@ bootstrap_bridge() {
 }
 
 bootstrap_install() {
-  start_bridge
-  sleep 1
-  install_autostart
+  if [[ -z "$PUBLIC_BRIDGE_ORIGIN" ]]; then
+    start_bridge
+    sleep 1
+    install_autostart
+  else
+    echo "Hosted bridge mode enabled. Installing the plugin against $PUBLIC_BRIDGE_ORIGIN."
+  fi
   install_plugin
-  show_status
+  if [[ -z "$PUBLIC_BRIDGE_ORIGIN" ]]; then
+    show_status
+  fi
 }
 
 case "$ACTION" in

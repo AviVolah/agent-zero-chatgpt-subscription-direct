@@ -1,4 +1,4 @@
-<div x-data="chatgptDirectConfig()" x-init="refresh()">
+<div x-data="chatgptDirectConfig()" x-init="init()">
   <div class="field">
     <div class="field-label">
       <div class="field-title">Status</div>
@@ -33,7 +33,7 @@
   <div class="field">
     <div class="field-label">
       <div class="field-title">Sign In Flow</div>
-      <div class="field-description">Clicking the button opens OpenAI sign-in in a new tab and returns to a localhost callback. When it completes, come back here and refresh status.</div>
+      <div class="field-description">Clicking the button opens OpenAI sign-in in a new tab and returns to the configured callback URL. When it completes, come back here and refresh status.</div>
     </div>
     <div class="field-control">
       <div class="cg-actions">
@@ -47,7 +47,7 @@
   <div class="field">
     <div class="field-label">
       <div class="field-title">Provider Setup</div>
-      <div class="field-description">After sign-in succeeds, set the provider API key in Agent Zero to the local bridge key below. The bridge uses it only to protect the local endpoint.</div>
+      <div class="field-description">After sign-in succeeds, set the provider API key in Agent Zero to the key below. It protects your provider endpoint and binds requests to your authenticated session.</div>
     </div>
     <div class="field-control">
       <div class="cg-copy-card">
@@ -71,11 +71,42 @@
 
   <script>
     function chatgptDirectConfig() {
+      const sessionStorageKey = "chatgpt_provider_bridge_session";
       return {
-        bridgeOrigin: "http://localhost:4142",
+        bridgeOrigin: "__CHATGPT_PROVIDER_BRIDGE_ORIGIN__",
+        sessionToken: "",
         apiKey: "",
         status: { authenticated: false, expired: false, accountId: "", expires: 0 },
         error: "",
+        init() {
+          try {
+            this.sessionToken = localStorage.getItem(sessionStorageKey) || "";
+          } catch {
+            this.sessionToken = "";
+          }
+          this.refresh();
+        },
+        updateSessionToken(nextValue) {
+          this.sessionToken = nextValue || "";
+          try {
+            if (this.sessionToken) {
+              localStorage.setItem(sessionStorageKey, this.sessionToken);
+            } else {
+              localStorage.removeItem(sessionStorageKey);
+            }
+          } catch {
+          }
+        },
+        async request(path, init = {}) {
+          const headers = new Headers(init.headers || {});
+          if (this.sessionToken) {
+            headers.set("x-chatgpt-provider-session", this.sessionToken);
+          }
+          return fetch(`${this.bridgeOrigin}${path}`, {
+            ...init,
+            headers,
+          });
+        },
         formatExpiry(value) {
           if (!value) return "";
           try {
@@ -87,19 +118,26 @@
         async refresh() {
           this.error = "";
           try {
-            const configResponse = await fetch(`${this.bridgeOrigin}/ui/config`);
+            const configResponse = await this.request("/ui/config");
             if (!configResponse.ok) {
               throw new Error(`Config failed with ${configResponse.status}`);
             }
             const config = await configResponse.json();
+            if (config.sessionToken) {
+              this.updateSessionToken(config.sessionToken);
+            }
             this.apiKey = config.apiKey || "";
             this.status = config;
 
-            const response = await fetch(`${this.bridgeOrigin}/auth/status`);
+            const response = await this.request("/auth/status");
             if (!response.ok) {
               throw new Error(`Status failed with ${response.status}`);
             }
-            this.status = await response.json();
+            const status = await response.json();
+            if (status.sessionToken) {
+              this.updateSessionToken(status.sessionToken);
+            }
+            this.status = status;
           } catch (error) {
             this.error = error?.message || String(error);
           }
@@ -115,16 +153,24 @@
             this.error = error?.message || String(error);
           }
         },
-        startLogin() {
-          window.open(`${this.bridgeOrigin}/auth/start`, "_blank", "noopener,noreferrer");
+        async startLogin() {
+          if (!this.sessionToken) {
+            await this.refresh();
+          }
+          const url = new URL(`${this.bridgeOrigin}/auth/start`);
+          if (this.sessionToken) {
+            url.searchParams.set("session_token", this.sessionToken);
+          }
+          window.open(url.toString(), "_blank", "noopener,noreferrer");
         },
         async logout() {
           this.error = "";
           try {
-            const response = await fetch(`${this.bridgeOrigin}/auth/logout`, { method: "POST" });
+            const response = await this.request("/auth/logout", { method: "POST" });
             if (!response.ok) {
               throw new Error(`Sign out failed with ${response.status}`);
             }
+            this.updateSessionToken(this.sessionToken);
             await this.refresh();
           } catch (error) {
             this.error = error?.message || String(error);

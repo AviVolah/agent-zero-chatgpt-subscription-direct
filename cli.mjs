@@ -8,6 +8,7 @@ const __dirname = path.dirname(__filename);
 const command = process.argv[2] || "status";
 const extraArgs = process.argv.slice(3);
 const isWindows = process.platform === "win32";
+const pluginTemplateDir = path.join(__dirname, "plugin");
 
 const run = (file, args) => {
   const result = spawnSync(file, args, {
@@ -21,6 +22,37 @@ const run = (file, args) => {
   }
 
   process.exit(result.status ?? 0);
+};
+
+const normalizeOrigin = (value) => {
+  const url = new URL(value);
+  url.pathname = "";
+  url.search = "";
+  url.hash = "";
+  return url.toString().replace(/\/$/, "");
+};
+
+const copyDir = (source, destination) => {
+  fs.rmSync(destination, { recursive: true, force: true });
+  fs.mkdirSync(destination, { recursive: true });
+  fs.cpSync(source, destination, { recursive: true });
+};
+
+const replacePluginPlaceholders = (pluginDir, publicOrigin) => {
+  const normalizedOrigin = normalizeOrigin(publicOrigin);
+  const replacements = new Map([
+    ["__CHATGPT_PROVIDER_API_BASE__", `${normalizedOrigin}/v1`],
+    ["__CHATGPT_PROVIDER_BRIDGE_ORIGIN__", normalizedOrigin],
+  ]);
+
+  for (const relativePath of ["conf/model_providers.yaml", "webui/config.html"]) {
+    const target = path.join(pluginDir, relativePath);
+    let content = fs.readFileSync(target, "utf8");
+    for (const [needle, replacement] of replacements) {
+      content = content.replaceAll(needle, replacement);
+    }
+    fs.writeFileSync(target, content, "utf8");
+  }
 };
 
 if (command === "validate") {
@@ -48,6 +80,19 @@ if (command === "package-release") {
   } else {
     run("bash", ["./release.sh", ...extraArgs]);
   }
+}
+
+if (command === "prepare-marketplace") {
+  const publicOrigin = extraArgs[0] || process.env.CHATGPT_PROVIDER_PUBLIC_ORIGIN || "";
+  if (!publicOrigin) {
+    throw new Error("Provide a hosted public origin, for example: npm run prepare-marketplace -- https://your-bridge.example.com");
+  }
+
+  const outputDir = path.join(__dirname, ".generated", "marketplace-plugin");
+  copyDir(pluginTemplateDir, outputDir);
+  replacePluginPlaceholders(outputDir, publicOrigin);
+  console.log(outputDir);
+  process.exit(0);
 }
 
 if (command === "setup") {

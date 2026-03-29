@@ -11,7 +11,6 @@ const LEGACY_API_KEY = process.env.CHATGPT_AUTH_BRIDGE_LEGACY_API_KEY || "chatgp
 const CLIENT_ID = process.env.CHATGPT_AUTH_BRIDGE_CLIENT_ID || "app_EMoamEEZ73f0CkXaXp7hrann";
 const AUTHORIZE_URL = "https://auth.openai.com/oauth/authorize";
 const TOKEN_URL = "https://auth.openai.com/oauth/token";
-const REDIRECT_URI = `http://localhost:${CALLBACK_PORT}/auth/callback`;
 const SCOPE = "openid profile email offline_access";
 const BACKEND_BASE = "https://chatgpt.com/backend-api";
 const BRIDGE_VERSION = "0.2.0";
@@ -21,14 +20,27 @@ const AUTH_STATE_FILE = path.join(STATE_DIR, "auth.secure");
 const AUTH_STATE_LEGACY_FILE = path.join(STATE_DIR, "auth.json");
 const FLOW_STATE_FILE = path.join(STATE_DIR, "flow.json");
 const BRIDGE_CONFIG_FILE = path.join(STATE_DIR, "bridge.json");
+const HOSTED_SESSION_DIR = path.join(STATE_DIR, "sessions");
+const HOSTED_FLOW_DIR = path.join(STATE_DIR, "flows");
+const HOSTED_API_KEY_DIR = path.join(STATE_DIR, "api-keys");
 const KEYCHAIN_SERVICE = "AgentZeroChatGPTAuthBridge";
 const KEYCHAIN_ACCOUNT = "oauth";
+const HOSTED_SESSION_HEADER = "x-chatgpt-provider-session";
 const EXTRA_ALLOWED_ORIGINS = new Set(
   String(process.env.CHATGPT_AUTH_BRIDGE_ALLOWED_ORIGINS || "")
     .split(",")
     .map((origin) => origin.trim())
     .filter(Boolean),
 );
+const PUBLIC_ORIGIN = normalizeOrigin(
+  process.env.CHATGPT_AUTH_BRIDGE_PUBLIC_ORIGIN || `http://localhost:${PORT}`,
+);
+const IS_HOSTED_MODE =
+  process.env.CHATGPT_AUTH_BRIDGE_MODE === "hosted" || !isLoopbackOrigin(PUBLIC_ORIGIN);
+const ALLOW_ANY_ORIGIN =
+  process.env.CHATGPT_AUTH_BRIDGE_ALLOW_ANY_ORIGIN === "1" ||
+  (!process.env.CHATGPT_AUTH_BRIDGE_ALLOW_ANY_ORIGIN && IS_HOSTED_MODE);
+const REDIRECT_URI = `${PUBLIC_ORIGIN}/auth/callback`;
 const MODEL_IDS = [
   "gpt-5.4",
   "gpt-5.4-mini",
@@ -48,9 +60,28 @@ process.on("unhandledRejection", (error) => {
 });
 
 ensureDir(STATE_DIR);
+ensureDir(HOSTED_SESSION_DIR);
+ensureDir(HOSTED_FLOW_DIR);
+ensureDir(HOSTED_API_KEY_DIR);
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function normalizeOrigin(value) {
+  const url = new URL(value);
+  url.pathname = "";
+  url.search = "";
+  url.hash = "";
+  return url.toString().replace(/\/$/, "");
+}
+
+function isLoopbackOrigin(origin) {
+  try {
+    return isLoopbackHostname(new URL(origin).hostname);
+  } catch {
+    return false;
+  }
 }
 
 function readJson(filePath, fallback) {
@@ -90,6 +121,15 @@ function isTrustedBrowserOrigin(origin) {
     return false;
   }
 
+  if (ALLOW_ANY_ORIGIN) {
+    try {
+      const url = new URL(origin);
+      return url.protocol === "http:" || url.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+
   if (EXTRA_ALLOWED_ORIGINS.has(origin)) {
     return true;
   }
@@ -109,7 +149,7 @@ function setCorsHeaders(req, res, extraHeaders = {}) {
     res.setHeader("Vary", "Origin");
   }
 
-  res.setHeader("Access-Control-Allow-Headers", "authorization, content-type");
+  res.setHeader("Access-Control-Allow-Headers", `authorization, content-type, x-api-key, ${HOSTED_SESSION_HEADER}`);
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
 
   for (const [key, value] of Object.entries(extraHeaders)) {
@@ -172,12 +212,40 @@ async function readJsonBody(req) {
   return raw ? JSON.parse(raw) : {};
 }
 
+function readBridgeApiToken(req) {
+  const authorization = req.headers.authorization || "";
+  if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
+    return authorization.slice("Bearer ".length).trim();
+  }
+
+  const apiKeyHeader = req.headers["x-api-key"];
+  if (typeof apiKeyHeader === "string" && apiKeyHeader.trim()) {
+    return apiKeyHeader.trim();
+  }
+
+  if (Array.isArray(apiKeyHeader) && apiKeyHeader[0]?.trim()) {
+    return apiKeyHeader[0].trim();
+  }
+
+  return "";
+}
+
 function requireBridgeAuth(req) {
-  const header = req.headers.authorization || "";
-  return (
-    header === `Bearer ${getBridgeConfig().apiKey}` ||
-    header === `Bearer ${LEGACY_API_KEY}`
-  );
+  const token = readBridgeApiToken(req);
+  return token === getBridgeConfig().apiKey || token === LEGACY_API_KEY;
+}
+
+function getApiRequestSessionToken(req) {
+  const token = readBridgeApiToken(req);
+  if (!token) {
+    return "";
+  }
+
+  if (!IS_HOSTED_MODE) {
+    return requireBridgeAuth(req) ? "local" : "";
+  }
+
+  return getHostedSessionTokenForApiKey(token);
 }
 
 function base64Url(buffer) {
@@ -196,6 +264,14 @@ function createPkcePair() {
 
 function createState() {
   return crypto.randomBytes(16).toString("hex");
+}
+
+function createSessionToken() {
+  return `azps_${base64Url(crypto.randomBytes(24))}`;
+}
+
+function hashToken(value) {
+  return crypto.createHash("sha256").update(String(value)).digest("hex");
 }
 
 function decodeJwtPayload(token) {
@@ -256,6 +332,145 @@ function sanitizeAuth(auth) {
     expires: auth?.expires || 0,
     scopes: auth?.scopes || SCOPE,
   };
+}
+
+function getEmptyAuth() {
+  return {
+    type: "oauth",
+    access: "",
+    refresh: "",
+    expires: 0,
+    accountId: "",
+    scopes: SCOPE,
+  };
+}
+
+function getHostedSessionPath(sessionToken) {
+  return path.join(HOSTED_SESSION_DIR, `${hashToken(sessionToken)}.json`);
+}
+
+function getHostedFlowPath(state) {
+  return path.join(HOSTED_FLOW_DIR, `${state}.json`);
+}
+
+function getHostedApiKeyPath(apiKey) {
+  return path.join(HOSTED_API_KEY_DIR, `${hashToken(apiKey)}.json`);
+}
+
+function buildHostedSessionData(existing = {}) {
+  return {
+    apiKey: typeof existing.apiKey === "string" && existing.apiKey ? existing.apiKey : `az_chatgpt_${base64Url(crypto.randomBytes(24))}`,
+    auth: existing.auth && typeof existing.auth === "object" ? { ...getEmptyAuth(), ...existing.auth } : getEmptyAuth(),
+    createdAt: typeof existing.createdAt === "number" ? existing.createdAt : Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+function saveHostedApiKeyMapping(apiKey, sessionToken) {
+  writeJson(getHostedApiKeyPath(apiKey), {
+    sessionToken,
+    updatedAt: Date.now(),
+  });
+}
+
+function getHostedSessionData(sessionToken, createIfMissing = true) {
+  if (!sessionToken) {
+    return null;
+  }
+
+  const sessionPath = getHostedSessionPath(sessionToken);
+  const existing = readJson(sessionPath, null);
+  if (!existing && !createIfMissing) {
+    return null;
+  }
+
+  const next = buildHostedSessionData(existing || {});
+  writeJson(sessionPath, next);
+  saveHostedApiKeyMapping(next.apiKey, sessionToken);
+  return next;
+}
+
+function saveHostedSessionData(sessionToken, sessionData) {
+  const next = buildHostedSessionData(sessionData);
+  writeJson(getHostedSessionPath(sessionToken), next);
+  saveHostedApiKeyMapping(next.apiKey, sessionToken);
+  return next;
+}
+
+function getHostedSessionTokenFromRequest(req) {
+  const headerValue = req.headers[HOSTED_SESSION_HEADER];
+  const headerToken = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  if (typeof headerToken === "string" && headerToken.trim()) {
+    return headerToken.trim();
+  }
+
+  try {
+    const url = new URL(req.url || "/", PUBLIC_ORIGIN);
+    const queryToken = url.searchParams.get("session_token") || "";
+    return queryToken.trim();
+  } catch {
+    return "";
+  }
+}
+
+function getHostedBrowserContext(req) {
+  const existingToken = getHostedSessionTokenFromRequest(req);
+  if (existingToken) {
+    const existingSession = getHostedSessionData(existingToken, true);
+    if (existingSession) {
+      return { sessionToken: existingToken, session: existingSession };
+    }
+  }
+
+  const sessionToken = createSessionToken();
+  const session = getHostedSessionData(sessionToken, true);
+  return { sessionToken, session };
+}
+
+function saveHostedPendingFlow(flow) {
+  writeJson(getHostedFlowPath(flow.state), flow);
+}
+
+function getHostedPendingFlow(state) {
+  return readJson(getHostedFlowPath(state), null);
+}
+
+function clearHostedPendingFlow(state) {
+  deleteFile(getHostedFlowPath(state));
+}
+
+function clearHostedStoredAuth(sessionToken) {
+  const session = getHostedSessionData(sessionToken, false);
+  if (!session) {
+    return;
+  }
+
+  session.auth = getEmptyAuth();
+  saveHostedSessionData(sessionToken, session);
+}
+
+function getHostedAuthStatus(sessionToken) {
+  const session = getHostedSessionData(sessionToken, true);
+  const auth = session?.auth || getEmptyAuth();
+  return {
+    ...sanitizeAuth(auth),
+    expired: !auth.access || auth.expires <= Date.now(),
+  };
+}
+
+function saveHostedAuth(sessionToken, auth) {
+  const session = getHostedSessionData(sessionToken, true);
+  session.auth = auth;
+  saveHostedSessionData(sessionToken, session);
+}
+
+function getHostedSessionTokenForApiKey(apiKey) {
+  if (!apiKey) {
+    return "";
+  }
+
+  const mapping = readJson(getHostedApiKeyPath(apiKey), null);
+  return typeof mapping?.sessionToken === "string" ? mapping.sessionToken : "";
 }
 
 function getStorageMode() {
@@ -428,14 +643,7 @@ function getBridgeConfig() {
 }
 
 function getStoredAuth() {
-  const fallback = {
-    type: "oauth",
-    access: "",
-    refresh: "",
-    expires: 0,
-    accountId: "",
-    scopes: SCOPE,
-  };
+  const fallback = getEmptyAuth();
 
   const storageMode = getStorageMode();
 
@@ -662,6 +870,53 @@ async function refreshAccessToken() {
   return next;
 }
 
+async function refreshHostedAccessToken(sessionToken) {
+  const session = getHostedSessionData(sessionToken, false);
+  const current = session?.auth || getEmptyAuth();
+  if (!current.refresh) {
+    throw new Error("No refresh token stored.");
+  }
+
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: current.refresh,
+    client_id: CLIENT_ID,
+  });
+
+  const response = await fetch(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new Error(`Token refresh failed (${response.status}): ${text}`);
+  }
+
+  const json = await response.json();
+  if (
+    !json?.access_token ||
+    !json?.refresh_token ||
+    typeof json?.expires_in !== "number"
+  ) {
+    throw new Error("Token refresh response was missing expected fields.");
+  }
+
+  const payload = decodeJwtPayload(json.access_token);
+  const accountId = current.accountId || extractAccountId(payload);
+  const next = {
+    type: "oauth",
+    access: json.access_token,
+    refresh: json.refresh_token,
+    expires: Date.now() + json.expires_in * 1000,
+    accountId,
+    scopes: current.scopes || SCOPE,
+  };
+  saveHostedAuth(sessionToken, next);
+  return next;
+}
+
 async function getValidAuth() {
   const auth = getStoredAuth();
   if (!auth.access || !auth.refresh) {
@@ -673,6 +928,20 @@ async function getValidAuth() {
   }
 
   return refreshAccessToken();
+}
+
+async function getHostedValidAuth(sessionToken) {
+  const session = getHostedSessionData(sessionToken, false);
+  const auth = session?.auth || getEmptyAuth();
+  if (!auth.access || !auth.refresh) {
+    throw new Error("Not authenticated. Open the ChatGPT sign-in flow first.");
+  }
+
+  if (auth.expires > Date.now() + 15_000) {
+    return auth;
+  }
+
+  return refreshHostedAccessToken(sessionToken);
 }
 
 function normalizeContent(content) {
@@ -949,7 +1218,8 @@ function parseSseEvents(sseText) {
 }
 
 async function handleChatCompletions(req, res) {
-  if (!requireBridgeAuth(req)) {
+  const sessionToken = getApiRequestSessionToken(req);
+  if (!sessionToken) {
     unauthorized(res);
     return;
   }
@@ -958,7 +1228,10 @@ async function handleChatCompletions(req, res) {
     const body = await readJsonBody(req);
     const model = String(body.model || MODEL_IDS[0]);
     const id = `chatcmpl-${crypto.randomUUID()}`;
-    const auth = await getValidAuth();
+    const auth =
+      IS_HOSTED_MODE && sessionToken !== "local"
+        ? await getHostedValidAuth(sessionToken)
+        : await getValidAuth();
     const requestBody = {
       model,
       instructions: buildInstructions(Array.isArray(body.messages) ? body.messages : []),
@@ -1062,10 +1335,43 @@ function buildUiConfigPayload() {
   };
 }
 
+function buildHostedAuthStatusPayload(sessionToken) {
+  const status = getHostedAuthStatus(sessionToken);
+  const session = getHostedSessionData(sessionToken, true);
+  return {
+    ...status,
+    version: BRIDGE_VERSION,
+    storageMode: "server-session",
+    bridgeOrigin: PUBLIC_ORIGIN,
+    callbackOrigin: REDIRECT_URI,
+    apiKeyHint: `${session.apiKey.slice(0, 8)}...`,
+    sessionToken,
+  };
+}
+
+function buildHostedUiConfigPayload(sessionToken) {
+  const session = getHostedSessionData(sessionToken, true);
+  return {
+    ...buildHostedAuthStatusPayload(sessionToken),
+    apiKey: session.apiKey,
+  };
+}
+
 async function handleAuthStart(_req, res) {
   try {
     const flow = await createAuthorizationFlow();
-    savePendingFlow(flow);
+    if (IS_HOSTED_MODE) {
+      const sessionToken = getHostedSessionTokenFromRequest(_req);
+      if (!sessionToken) {
+        throw new Error("Missing hosted session token.");
+      }
+      saveHostedPendingFlow({
+        ...flow,
+        sessionToken,
+      });
+    } else {
+      savePendingFlow(flow);
+    }
     res.writeHead(302, { Location: flow.authUrl });
     res.end();
   } catch (error) {
@@ -1081,10 +1387,10 @@ async function handleAuthStart(_req, res) {
 }
 
 async function handleAuthCallback(req, res) {
-  const url = new URL(req.url || "/", `http://localhost:${CALLBACK_PORT}`);
+  const url = new URL(req.url || "/", PUBLIC_ORIGIN);
   const code = url.searchParams.get("code") || "";
   const state = url.searchParams.get("state") || "";
-  const pending = getPendingFlow();
+  const pending = IS_HOSTED_MODE ? getHostedPendingFlow(state) : getPendingFlow();
 
   if (!pending || !pending.verifier || !pending.state) {
     sendHtml(
@@ -1108,8 +1414,16 @@ async function handleAuthCallback(req, res) {
 
   try {
     const auth = await exchangeAuthorizationCode(code, pending.verifier);
-    saveAuth(auth);
-    clearPendingFlow();
+    if (IS_HOSTED_MODE) {
+      if (!pending.sessionToken) {
+        throw new Error("The hosted login flow is missing its session token.");
+      }
+      saveHostedAuth(pending.sessionToken, auth);
+      clearHostedPendingFlow(state);
+    } else {
+      saveAuth(auth);
+      clearPendingFlow();
+    }
 
     sendHtml(
       req,
@@ -1161,8 +1475,8 @@ const mainServer = createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/health") {
     sendJson(req, res, 200, {
       ok: true,
-      bridge: "chatgpt-direct-auth",
-      auth: buildAuthStatusPayload(),
+      bridge: IS_HOSTED_MODE ? "chatgpt-provider-hosted" : "chatgpt-direct-auth",
+      auth: IS_HOSTED_MODE ? { version: BRIDGE_VERSION, storageMode: "server-session", bridgeOrigin: PUBLIC_ORIGIN } : buildAuthStatusPayload(),
     });
     return;
   }
@@ -1172,6 +1486,11 @@ const mainServer = createServer(async (req, res) => {
       sendJson(req, res, 403, { error: { message: "Untrusted browser origin.", type: "invalid_request_error" } });
       return;
     }
+    if (IS_HOSTED_MODE) {
+      const { sessionToken } = getHostedBrowserContext(req);
+      sendJson(req, res, 200, buildHostedAuthStatusPayload(sessionToken));
+      return;
+    }
     sendJson(req, res, 200, buildAuthStatusPayload());
     return;
   }
@@ -1179,6 +1498,11 @@ const mainServer = createServer(async (req, res) => {
   if (req.method === "GET" && url.pathname === "/ui/config") {
     if (!isTrustedRequest(req)) {
       sendJson(req, res, 403, { error: { message: "Untrusted browser origin.", type: "invalid_request_error" } });
+      return;
+    }
+    if (IS_HOSTED_MODE) {
+      const { sessionToken } = getHostedBrowserContext(req);
+      sendJson(req, res, 200, buildHostedUiConfigPayload(sessionToken));
       return;
     }
     sendJson(req, res, 200, buildUiConfigPayload());
@@ -1195,14 +1519,28 @@ const mainServer = createServer(async (req, res) => {
       sendJson(req, res, 403, { error: { message: "Untrusted browser origin.", type: "invalid_request_error" } });
       return;
     }
-    clearStoredAuth();
-    clearPendingFlow();
+    if (IS_HOSTED_MODE) {
+      const sessionToken = getHostedSessionTokenFromRequest(req);
+      if (!sessionToken) {
+        sendJson(req, res, 400, { error: { message: "Missing hosted session token.", type: "invalid_request_error" } });
+        return;
+      }
+      clearHostedStoredAuth(sessionToken);
+    } else {
+      clearStoredAuth();
+      clearPendingFlow();
+    }
     sendJson(req, res, 200, { ok: true });
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/auth/callback") {
+    await handleAuthCallback(req, res);
+    return;
+  }
+
   if (req.method === "GET" && url.pathname === "/v1/models") {
-    if (!requireBridgeAuth(req)) {
+    if (!getApiRequestSessionToken(req)) {
       unauthorized(res);
       return;
     }
@@ -1218,20 +1556,8 @@ const mainServer = createServer(async (req, res) => {
   sendJson(req, res, 404, { error: { message: "Not found", type: "invalid_request_error" } });
 });
 
-const callbackServer = createServer(async (req, res) => {
-  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
-  if (req.method === "GET" && url.pathname === "/auth/callback") {
-    await handleAuthCallback(req, res);
-    return;
-  }
-
-  sendHtml(req, res, 404, "<h1>Not found</h1>");
-});
-
 mainServer.listen(PORT, HOST, () => {
   console.log(`ChatGPT auth bridge listening on http://${HOST}:${PORT}`);
-});
-
-callbackServer.listen(CALLBACK_PORT, "127.0.0.1", () => {
-  console.log(`ChatGPT auth callback listening on http://127.0.0.1:${CALLBACK_PORT}`);
+  console.log(`Public origin: ${PUBLIC_ORIGIN}`);
+  console.log(`Mode: ${IS_HOSTED_MODE ? "hosted" : "local"}`);
 });

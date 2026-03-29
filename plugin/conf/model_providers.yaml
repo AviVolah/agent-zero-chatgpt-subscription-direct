@@ -5,4 +5,4 @@ chat:
     models_list:
       endpoint_url: "/models"
     kwargs:
-      api_base: http://host.docker.internal:4142/v1
+      api_base: __CHATGPT_PROVIDER_API_BASE__

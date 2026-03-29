@@ -1,0 +1,9 @@
+name: chatgpt_subscription_direct
+title: ChatGPT Provider Plugin
+description: Use your ChatGPT login as an Agent Zero provider through native plugin backend handlers.
+version: 0.2.0
+settings_sections:
+  - agent
+per_project_config: false
+per_agent_config: false
+always_enabled: false

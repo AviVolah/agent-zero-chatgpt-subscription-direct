@@ -25,10 +25,16 @@ for item in \
   package.json \
   LICENSE \
   README.md \
-  CHATGPT_APP_PUBLISH_PROMPT.md \
   PUBLISHING.md \
   CONTRIBUTING.md \
   SECURITY.md \
+  .toggle-1 \
+  plugin.yaml \
+  default_config.yaml \
+  api \
+  conf \
+  plugin_helpers \
+  webui \
   plugin
 do
   if [[ ! -e "$ROOT/$item" ]]; then

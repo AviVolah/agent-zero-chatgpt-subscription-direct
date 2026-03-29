@@ -10,6 +10,7 @@ $ErrorActionPreference = "Stop"
 
 $taskName = "Agent0ChatGPTProviderPlugin"
 $legacyTaskName = "AgentZeroChatGPTAuthBridge"
+$publicBridgeOrigin = [string]$env:CHATGPT_PROVIDER_PUBLIC_ORIGIN
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pidFile = Join-Path $root "bridge.pid"
 $outLog = Join-Path $root "bridge.out.log"
@@ -274,7 +275,10 @@ function Resolve-ContainerBridgeHost {
 }
 
 function New-StagedPlugin {
-  param([string]$ApiBase)
+  param(
+    [string]$ApiBase,
+    [string]$BridgeOrigin
+  )
 
   if (-not (Test-Path $pluginSource)) {
     throw "Plugin source folder was not found."
@@ -284,28 +288,29 @@ function New-StagedPlugin {
   New-Item -ItemType Directory -Path $stagedPlugin -Force | Out-Null
   Copy-Item -Path (Join-Path $pluginSource "*") -Destination $stagedPlugin -Recurse -Force
 
-  $providerYaml = @"
-chat:
-  chatgpt_subscription_direct:
-    name: ChatGPT Provider Plugin
-    litellm_provider: openai
-    models_list:
-      endpoint_url: "/models"
-    kwargs:
-      api_base: $ApiBase
-"@
-
   $providerPath = Join-Path $stagedPlugin "conf\model_providers.yaml"
-  Set-Content -Path $providerPath -Value $providerYaml -Encoding UTF8
+  $configPath = Join-Path $stagedPlugin "webui\config.html"
+  foreach ($file in @($providerPath, $configPath)) {
+    $content = Get-Content $file -Raw
+    $content = $content.Replace("__CHATGPT_PROVIDER_API_BASE__", $ApiBase)
+    $content = $content.Replace("__CHATGPT_PROVIDER_BRIDGE_ORIGIN__", $BridgeOrigin)
+    Set-Content -Path $file -Value $content -Encoding UTF8
+  }
 
   return $stagedPlugin
 }
 
 function Install-Plugin {
   $resolvedContainerName = Resolve-ContainerName
-  $bridgeHost = Resolve-ContainerBridgeHost -ResolvedContainerName $resolvedContainerName
-  $apiBase = "http://$bridgeHost`:$BridgePort/v1"
-  $stagedPluginPath = New-StagedPlugin -ApiBase $apiBase
+  if ($publicBridgeOrigin) {
+    $bridgeOrigin = $publicBridgeOrigin.TrimEnd("/")
+    $apiBase = "$bridgeOrigin/v1"
+  } else {
+    $bridgeHost = Resolve-ContainerBridgeHost -ResolvedContainerName $resolvedContainerName
+    $apiBase = "http://$bridgeHost`:$BridgePort/v1"
+    $bridgeOrigin = "http://localhost:$BridgePort"
+  }
+  $stagedPluginPath = New-StagedPlugin -ApiBase $apiBase -BridgeOrigin $bridgeOrigin
 
   docker exec $resolvedContainerName sh -lc "rm -rf $pluginTarget" | Out-Null
   docker cp $stagedPluginPath $("${resolvedContainerName}:$pluginTarget")
@@ -323,6 +328,10 @@ function Remove-Plugin {
 }
 
 function Bootstrap-Bridge {
+  if ($publicBridgeOrigin) {
+    Write-Output "Hosted bridge mode enabled. No local bridge or autostart was installed."
+    return
+  }
   Start-Bridge
   Start-Sleep -Seconds 1
   Install-Task
@@ -330,11 +339,17 @@ function Bootstrap-Bridge {
 }
 
 function Bootstrap-Install {
-  Start-Bridge
-  Start-Sleep -Seconds 1
-  Install-Task
+  if ($publicBridgeOrigin) {
+    Write-Output "Hosted bridge mode enabled. Installing the plugin against $publicBridgeOrigin."
+  } else {
+    Start-Bridge
+    Start-Sleep -Seconds 1
+    Install-Task
+  }
   Install-Plugin
-  Show-Status
+  if (-not $publicBridgeOrigin) {
+    Show-Status
+  }
 }
 
 switch ($Action) {

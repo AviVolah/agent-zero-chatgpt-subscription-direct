@@ -1,0 +1,8 @@
+chat:
+  chatgpt_subscription_direct:
+    name: ChatGPT Provider Plugin
+    litellm_provider: openai
+    models_list:
+      endpoint_url: "/models"
+    kwargs:
+      api_base: http://127.0.0.1:80/api/plugins/chatgpt_subscription_direct/openai

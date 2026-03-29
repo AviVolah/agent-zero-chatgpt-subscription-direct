@@ -28,6 +28,7 @@
     "install-task": "node cli.mjs install-task",
     "setup": "node cli.mjs setup",
     "uninstall": "node cli.mjs uninstall",
+    "prepare-marketplace": "node cli.mjs prepare-marketplace",
     "package-release": "node cli.mjs package-release",
     "clean": "node cli.mjs clean"
   }
