@@ -5,7 +5,7 @@ KEEP_AUTH_STATE="${KEEP_AUTH_STATE:-0}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STATE_DIR="$ROOT/state"
 
-echo "Removing the ChatGPT Subscription Direct plugin from Agent Zero..."
+echo "Removing the ChatGPT Provider Plugin from Agent Zero..."
 bash "$ROOT/bridge.sh" remove-plugin "$@"
 
 echo "Removing autostart integration and stopping the local bridge..."

@@ -1,6 +1,6 @@
 chat:
   chatgpt_subscription_direct:
-    name: ChatGPT Subscription Direct
+    name: ChatGPT Provider Plugin
     litellm_provider: openai
     models_list:
       endpoint_url: "/models"

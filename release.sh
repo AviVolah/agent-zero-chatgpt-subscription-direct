@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIST_DIR="$ROOT/dist"
 VERSION="$(node -p "require('./package.json').version")"
-BUNDLE_ROOT="$DIST_DIR/agent-zero-chatgpt-auth-bridge-$VERSION"
+BUNDLE_ROOT="$DIST_DIR/agent0-chatgpt-provider-plugin-$VERSION"
 ZIP_PATH="$BUNDLE_ROOT.zip"
 
 rm -rf "$BUNDLE_ROOT" "$ZIP_PATH"

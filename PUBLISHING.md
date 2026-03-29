@@ -1,28 +1,29 @@
-# Publishing Guide
+# Publishing Reference
 
-This document collects the remaining non-code material needed to publish the project cleanly.
+This document records the public repository metadata, release positioning, and maintenance checks for the published project.
 
-## Recommended Repository Name
+## Public Naming
 
-`agent-zero-chatgpt-subscription-direct`
+- Project name: `Agent0 ChatGPT Provider Plugin`
+- Plugin name in Agent Zero: `ChatGPT Provider Plugin`
+- Package and release bundle slug: `agent0-chatgpt-provider-plugin`
+- GitHub repository: `agent-zero-chatgpt-subscription-direct`
 
-## Repository Description
+## Current Repository Metadata
 
-Experimental Agent Zero plugin and local bridge for using a ChatGPT subscription through direct ChatGPT OAuth instead of standard API keys.
+- Repository description: `Experimental Agent Zero plugin and local bridge for using a ChatGPT subscription through direct ChatGPT OAuth instead of standard API keys.`
+- Topics:
+  - `agent-zero`
+  - `chatgpt`
+  - `oauth`
+  - `docker`
+  - `plugin`
+  - `bridge`
+  - `experimental`
 
-## Suggested Topics
+## Positioning Guardrails
 
-- `agent-zero`
-- `chatgpt`
-- `oauth`
-- `docker`
-- `plugin`
-- `bridge`
-- `experimental`
-
-## Recommended Positioning
-
-Use language like this in the repository subtitle, release notes, and pinned issue:
+Keep this language consistent across the README, issue templates, and release notes:
 
 - experimental
 - unofficial
@@ -30,73 +31,35 @@ Use language like this in the repository subtitle, release notes, and pinned iss
 - intended for advanced testers
 - may break when upstream ChatGPT behavior changes
 
-Avoid language like this:
+Do not describe the project as:
 
-- official OpenAI integration
-- stable production provider
+- an official OpenAI integration
+- a stable production provider
 - guaranteed ChatGPT compatibility
 
-## License Choice
+## License
 
-This project now includes the MIT license and is prepared to publish under MIT unless you intentionally change it.
+The repository is published under `MIT`.
 
-### Option 1: MIT
+Reasoning to reuse when needed:
 
-Choose MIT if you want:
+- MIT keeps reuse simple and low-friction.
+- It matches the goal of broad tester adoption and easy community fixes.
+- The project is experimental, so a simple permissive license is a better fit than a heavier notice or patent structure.
 
-- maximum reuse
-- low friction for community fixes
-- permissive redistribution
+## First Public Release Record
 
-Tradeoff:
-
-- people can reuse the code very freely, including commercially
-
-### Option 2: Apache-2.0
-
-Choose Apache-2.0 if you want:
-
-- permissive sharing
-- an explicit patent grant
-- a more formal open-source posture
-
-Tradeoff:
-
-- slightly heavier than MIT
-
-### Option 3: Keep It Closed
-
-Choose this if you want:
-
-- source-visible but not open-source release control
-- no ambiguity about reuse rights
-
-Tradeoff:
-
-- fewer outside contributions
-- less community adoption
-
-## My Recommendation
-
-If you want public testing and outside fixes, use `MIT`.
-
-If you want public visibility but you are not yet comfortable with reuse rights, keep it closed until the integration stabilizes.
-
-What I would not do is leave the project ambiguous for long. Publish either with a real permissive license or with a clearly intentional closed posture.
-
-## Suggested First Release Title
-
-`v0.2.0 - Experimental public beta`
-
-## Suggested First Release Notes
+- Title: `v0.2.0 - Experimental public beta`
+- Tag: `v0.2.0`
+- Release asset: `agent0-chatgpt-provider-plugin-0.2.0.zip`
 
 ### Summary
 
-This is the first public experimental release of `ChatGPT Subscription Direct` for Agent Zero.
+This is the first public experimental release of `Agent0 ChatGPT Provider Plugin`.
 
 It adds a local bridge plus Agent Zero provider plugin that lets advanced users authenticate with ChatGPT and use their subscription through Agent Zero without relying on the Codex harness.
 
-### What’s Included
+### What's Included
 
 - direct ChatGPT OAuth flow
 - Agent Zero provider plugin
@@ -121,7 +84,7 @@ It adds a local bridge plus Agent Zero provider plugin that lets advanced users 
 4. Open the plugin settings page.
 5. Sign in with ChatGPT.
 6. Copy the local API key into Agent Zero settings.
-7. Select `ChatGPT Subscription Direct` as the chat and utility provider.
+7. Select `ChatGPT Provider Plugin` as the chat and utility provider.
 
 ### Feedback Requested
 
@@ -131,27 +94,25 @@ Please report:
 - token refresh failures
 - container connectivity issues
 - model compatibility problems
-- regression after ChatGPT backend changes
+- regressions after ChatGPT backend changes
 
 Redact tokens and secrets before posting logs.
 
-## Pre-Publish Checklist
+## Ongoing Release Checks
 
-- Create the public repository
-- Set the repository description and topics
-- Push the current cleaned package
-- Create the first GitHub release from the generated zip
-- Add screenshots of the plugin settings page
-- Add one pinned issue explaining the experimental status
-- Verify install on at least one clean machine or VM
-- Verify uninstall once on a clean machine or VM
-- Verify a fresh ChatGPT login flow from zero state
-- Verify token refresh after expiry or forced restart
+For future releases, keep these checks in the loop:
 
-## Nice-To-Have After Publishing
+- verify sign-in, token refresh, and a normal multi-turn chat on a clean Agent Zero container
+- verify install from a fresh checkout
+- verify uninstall once from a fresh environment
+- verify `npm run validate`
+- verify `npm run package-release`
+- confirm the release asset name matches the package slug and version
 
-- add screenshots or a short GIF
-- add a compatibility matrix by platform
-- add a known-issues section
-- add a changelog
-- add macOS/Linux live installation validation from clean environments
+## Nice To Add Later
+
+- screenshots or a short GIF
+- a compatibility matrix by platform
+- a known-issues section
+- a changelog
+- macOS/Linux live installation validation from clean environments

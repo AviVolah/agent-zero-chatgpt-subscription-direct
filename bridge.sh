@@ -7,7 +7,8 @@ shift || true
 CONTAINER_NAME="${CONTAINER_NAME:-}"
 CONTAINER_BRIDGE_HOST="${CONTAINER_BRIDGE_HOST:-}"
 BRIDGE_PORT="${BRIDGE_PORT:-4142}"
-TASK_NAME="AgentZeroChatGPTAuthBridge"
+TASK_NAME="Agent0ChatGPTProviderPlugin"
+LEGACY_TASK_NAME="AgentZeroChatGPTAuthBridge"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$ROOT/bridge.pid"
@@ -85,15 +86,18 @@ EOF
 install_autostart() {
   if [[ "$OSTYPE" == "darwin"* ]]; then
     local launch_agents_dir="$HOME/Library/LaunchAgents"
-    local plist_path="$launch_agents_dir/com.agentzero.chatgpt-auth-bridge.plist"
+    local plist_path="$launch_agents_dir/com.agent0.chatgpt-provider-plugin.plist"
+    local legacy_plist_path="$launch_agents_dir/com.agentzero.chatgpt-auth-bridge.plist"
     mkdir -p "$launch_agents_dir"
+    launchctl unload "$legacy_plist_path" >/dev/null 2>&1 || true
+    rm -f "$legacy_plist_path"
     cat >"$plist_path" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
     <key>Label</key>
-    <string>com.agentzero.chatgpt-auth-bridge</string>
+    <string>com.agent0.chatgpt-provider-plugin</string>
     <key>ProgramArguments</key>
     <array>
       <string>node</string>
@@ -120,11 +124,15 @@ EOF
 
   if command -v systemctl >/dev/null 2>&1; then
     local systemd_dir="$HOME/.config/systemd/user"
-    local service_path="$systemd_dir/agent-zero-chatgpt-auth-bridge.service"
+    local service_name="agent0-chatgpt-provider-plugin.service"
+    local legacy_service_name="agent-zero-chatgpt-auth-bridge.service"
+    local service_path="$systemd_dir/$service_name"
     mkdir -p "$systemd_dir"
+    systemctl --user disable --now "$legacy_service_name" >/dev/null 2>&1 || true
+    rm -f "$systemd_dir/$legacy_service_name"
     cat >"$service_path" <<EOF
 [Unit]
-Description=Agent Zero ChatGPT Auth Bridge
+Description=Agent0 ChatGPT Provider Plugin Bridge
 
 [Service]
 Type=simple
@@ -139,7 +147,7 @@ StandardError=append:$ERR_LOG
 WantedBy=default.target
 EOF
     systemctl --user daemon-reload
-    systemctl --user enable --now agent-zero-chatgpt-auth-bridge.service
+    systemctl --user enable --now "$service_name"
     echo "systemd user service installed."
     return
   fi
@@ -149,15 +157,20 @@ EOF
 
 remove_autostart() {
   if [[ "$OSTYPE" == "darwin"* ]]; then
-    local plist_path="$HOME/Library/LaunchAgents/com.agentzero.chatgpt-auth-bridge.plist"
+    local plist_path="$HOME/Library/LaunchAgents/com.agent0.chatgpt-provider-plugin.plist"
+    local legacy_plist_path="$HOME/Library/LaunchAgents/com.agentzero.chatgpt-auth-bridge.plist"
     launchctl unload "$plist_path" >/dev/null 2>&1 || true
     rm -f "$plist_path"
+    launchctl unload "$legacy_plist_path" >/dev/null 2>&1 || true
+    rm -f "$legacy_plist_path"
     echo "LaunchAgent removed."
     return
   fi
 
   if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now agent0-chatgpt-provider-plugin.service >/dev/null 2>&1 || true
     systemctl --user disable --now agent-zero-chatgpt-auth-bridge.service >/dev/null 2>&1 || true
+    rm -f "$HOME/.config/systemd/user/agent0-chatgpt-provider-plugin.service"
     rm -f "$HOME/.config/systemd/user/agent-zero-chatgpt-auth-bridge.service"
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     echo "systemd user service removed."
@@ -268,7 +281,7 @@ new_staged_plugin() {
   cat >"$STAGED_PLUGIN/conf/model_providers.yaml" <<EOF
 chat:
   chatgpt_subscription_direct:
-    name: ChatGPT Subscription Direct
+    name: ChatGPT Provider Plugin
     litellm_provider: openai
     models_list:
       endpoint_url: "/models"

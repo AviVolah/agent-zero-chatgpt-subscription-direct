@@ -7,7 +7,7 @@ $distDir = Join-Path $root "dist"
 $packageJsonPath = Join-Path $root "package.json"
 $packageJson = Get-Content $packageJsonPath -Raw | ConvertFrom-Json
 $version = $packageJson.version
-$bundleRoot = Join-Path $distDir "agent-zero-chatgpt-auth-bridge-$version"
+$bundleRoot = Join-Path $distDir "agent0-chatgpt-provider-plugin-$version"
 $zipPath = "$bundleRoot.zip"
 
 Remove-Item $bundleRoot -Recurse -Force -ErrorAction SilentlyContinue

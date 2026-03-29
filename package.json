@@ -1,7 +1,7 @@
 {
-  "name": "agent-zero-chatgpt-auth-bridge",
+  "name": "agent0-chatgpt-provider-plugin",
   "version": "0.2.0",
-  "description": "Experimental Agent Zero bridge and plugin for ChatGPT subscription auth.",
+  "description": "Experimental Agent0 bridge and ChatGPT provider plugin.",
   "private": false,
   "license": "MIT",
   "type": "module",

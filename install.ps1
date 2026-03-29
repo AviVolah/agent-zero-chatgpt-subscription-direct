@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $bridgeScript = Join-Path $root "bridge.ps1"
 
-Write-Output "Bootstrapping the ChatGPT Subscription Direct bridge and plugin..."
+Write-Output "Bootstrapping the Agent0 ChatGPT Provider Plugin..."
 $args = @(
   "-ExecutionPolicy", "Bypass",
   "-File", $bridgeScript,
@@ -30,7 +30,7 @@ powershell @args
 Write-Output ""
 Write-Output "Next steps:"
 Write-Output "1. Refresh Agent Zero in the browser."
-Write-Output "2. Open the ChatGPT Subscription Direct plugin settings page."
+Write-Output "2. Open the ChatGPT Provider Plugin settings page."
 Write-Output "3. Click Sign in with ChatGPT if the bridge is not already authenticated."
 Write-Output "4. Copy the local API key from the plugin page into Agent Zero settings."
-Write-Output "5. Select ChatGPT Subscription Direct as the chat and utility provider."
+Write-Output "5. Select ChatGPT Provider Plugin as the chat and utility provider."

@@ -9,7 +9,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $bridgeScript = Join-Path $root "bridge.ps1"
 $stateDir = Join-Path $root "state"
 
-Write-Output "Removing the ChatGPT Subscription Direct plugin from Agent Zero..."
+Write-Output "Removing the ChatGPT Provider Plugin from Agent Zero..."
 $removeArgs = @(
   "-ExecutionPolicy", "Bypass",
   "-File", $bridgeScript,

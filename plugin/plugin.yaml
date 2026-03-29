@@ -1,5 +1,5 @@
 name: chatgpt_subscription_direct
-title: ChatGPT Subscription Direct
+title: ChatGPT Provider Plugin
 description: Adds an experimental provider that uses direct ChatGPT OAuth and the ChatGPT subscription backend without Codex.
 version: 0.2.0
 always_enabled: false

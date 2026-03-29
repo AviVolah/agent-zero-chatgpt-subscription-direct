@@ -8,7 +8,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$taskName = "AgentZeroChatGPTAuthBridge"
+$taskName = "Agent0ChatGPTProviderPlugin"
+$legacyTaskName = "AgentZeroChatGPTAuthBridge"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pidFile = Join-Path $root "bridge.pid"
 $outLog = Join-Path $root "bridge.out.log"
@@ -112,18 +113,25 @@ function Install-Task {
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
 
+  if ($legacyTaskName -ne $taskName) {
+    Unregister-ScheduledTask -TaskName $legacyTaskName -Confirm:$false -ErrorAction SilentlyContinue
+  }
+
   Register-ScheduledTask `
     -TaskName $taskName `
     -Action $action `
     -Trigger $trigger `
     -Settings $settings `
-    -Description "Runs the Agent Zero ChatGPT auth bridge in the background at logon." `
+    -Description "Runs the Agent0 ChatGPT Provider Plugin bridge in the background at logon." `
     -Force | Out-Null
 
   Write-Output "Scheduled task installed."
 }
 
 function Remove-Task {
+  if ($legacyTaskName -ne $taskName) {
+    Unregister-ScheduledTask -TaskName $legacyTaskName -Confirm:$false -ErrorAction SilentlyContinue
+  }
   Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
   Write-Output "Scheduled task removed."
 }
@@ -279,7 +287,7 @@ function New-StagedPlugin {
   $providerYaml = @"
 chat:
   chatgpt_subscription_direct:
-    name: ChatGPT Subscription Direct
+    name: ChatGPT Provider Plugin
     litellm_provider: openai
     models_list:
       endpoint_url: "/models"
