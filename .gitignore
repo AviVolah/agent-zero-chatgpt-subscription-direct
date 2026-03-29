@@ -1,0 +1,7 @@
+bridge.err.log
+bridge.out.log
+bridge.pid
+.generated/
+dist/
+chatgpt-subscription-direct-plugin.zip
+state/

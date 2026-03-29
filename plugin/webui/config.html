@@ -1,0 +1,202 @@
+<div x-data="chatgptDirectConfig()" x-init="refresh()">
+  <div class="field">
+    <div class="field-label">
+      <div class="field-title">Status</div>
+      <div class="field-description">Experimental direct ChatGPT OAuth for Agent Zero. This does not use Codex, but it depends on private backend behavior and may break.</div>
+    </div>
+    <div class="field-control">
+      <div class="cg-status-card">
+        <div class="cg-status-row">
+          <span class="cg-status-dot" :class="status.authenticated && !status.expired ? 'ok' : 'warn'"></span>
+          <strong x-text="status.authenticated ? (status.expired ? 'Signed in but expired' : 'Signed in') : 'Not signed in'"></strong>
+        </div>
+        <div class="cg-status-meta" x-show="status.version">
+          <span>Bridge:</span>
+          <code x-text="status.version"></code>
+        </div>
+        <div class="cg-status-meta" x-show="status.storageMode">
+          <span>Token storage:</span>
+          <code x-text="status.storageMode"></code>
+        </div>
+        <div class="cg-status-meta" x-show="status.accountId">
+          <span>Account:</span>
+          <code x-text="status.accountId"></code>
+        </div>
+        <div class="cg-status-meta" x-show="status.expires">
+          <span>Expires:</span>
+          <span x-text="formatExpiry(status.expires)"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="field">
+    <div class="field-label">
+      <div class="field-title">Sign In Flow</div>
+      <div class="field-description">Clicking the button opens OpenAI sign-in in a new tab and returns to a localhost callback. When it completes, come back here and refresh status.</div>
+    </div>
+    <div class="field-control">
+      <div class="cg-actions">
+        <button type="button" class="button" @click="startLogin()">Sign in with ChatGPT</button>
+        <button type="button" class="button button-secondary" @click="refresh()">Refresh status</button>
+        <button type="button" class="button button-secondary" @click="logout()">Sign out</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="field">
+    <div class="field-label">
+      <div class="field-title">Provider Setup</div>
+      <div class="field-description">After sign-in succeeds, set the provider API key in Agent Zero to the local bridge key below. The bridge uses it only to protect the local endpoint.</div>
+    </div>
+    <div class="field-control">
+      <div class="cg-copy-card">
+        <code x-text="apiKey || 'Loading...'"></code>
+        <button type="button" class="button button-secondary" @click="copyApiKey()" :disabled="!apiKey">Copy</button>
+      </div>
+      <div class="cg-help">
+        Then choose <strong>ChatGPT Subscription Direct</strong> as the chat and utility provider in model settings.
+      </div>
+    </div>
+  </div>
+
+  <div class="field" x-show="error">
+    <div class="field-label">
+      <div class="field-title">Last Error</div>
+    </div>
+    <div class="field-control">
+      <div class="cg-error" x-text="error"></div>
+    </div>
+  </div>
+
+  <script>
+    function chatgptDirectConfig() {
+      return {
+        bridgeOrigin: "http://localhost:4142",
+        apiKey: "",
+        status: { authenticated: false, expired: false, accountId: "", expires: 0 },
+        error: "",
+        formatExpiry(value) {
+          if (!value) return "";
+          try {
+            return new Date(value).toLocaleString();
+          } catch {
+            return String(value);
+          }
+        },
+        async refresh() {
+          this.error = "";
+          try {
+            const configResponse = await fetch(`${this.bridgeOrigin}/ui/config`);
+            if (!configResponse.ok) {
+              throw new Error(`Config failed with ${configResponse.status}`);
+            }
+            const config = await configResponse.json();
+            this.apiKey = config.apiKey || "";
+            this.status = config;
+
+            const response = await fetch(`${this.bridgeOrigin}/auth/status`);
+            if (!response.ok) {
+              throw new Error(`Status failed with ${response.status}`);
+            }
+            this.status = await response.json();
+          } catch (error) {
+            this.error = error?.message || String(error);
+          }
+        },
+        async copyApiKey() {
+          this.error = "";
+          try {
+            if (!this.apiKey) {
+              throw new Error("API key is not available yet.");
+            }
+            await navigator.clipboard.writeText(this.apiKey);
+          } catch (error) {
+            this.error = error?.message || String(error);
+          }
+        },
+        startLogin() {
+          window.open(`${this.bridgeOrigin}/auth/start`, "_blank", "noopener,noreferrer");
+        },
+        async logout() {
+          this.error = "";
+          try {
+            const response = await fetch(`${this.bridgeOrigin}/auth/logout`, { method: "POST" });
+            if (!response.ok) {
+              throw new Error(`Sign out failed with ${response.status}`);
+            }
+            await this.refresh();
+          } catch (error) {
+            this.error = error?.message || String(error);
+          }
+        },
+      };
+    }
+  </script>
+
+  <style>
+    .cg-status-card,
+    .cg-copy-card,
+    .cg-error {
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      padding: 0.75rem 0.9rem;
+      background: var(--color-bg-secondary);
+    }
+
+    .cg-copy-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .cg-status-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .cg-status-dot {
+      width: 0.6rem;
+      height: 0.6rem;
+      border-radius: 999px;
+      display: inline-block;
+    }
+
+    .cg-status-dot.ok {
+      background: #30b85a;
+    }
+
+    .cg-status-dot.warn {
+      background: #d7a12a;
+    }
+
+    .cg-status-meta {
+      margin-top: 0.45rem;
+      display: flex;
+      gap: 0.45rem;
+      align-items: center;
+      font-size: 0.92rem;
+      color: var(--color-text-secondary);
+    }
+
+    .cg-actions {
+      display: flex;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+    }
+
+    .cg-help {
+      margin-top: 0.6rem;
+      color: var(--color-text-secondary);
+      font-size: 0.92rem;
+    }
+
+    .cg-error {
+      color: #d44;
+      white-space: pre-wrap;
+    }
+  </style>
+</div>

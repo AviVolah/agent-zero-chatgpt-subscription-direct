@@ -1,0 +1,9 @@
+name: chatgpt_subscription_direct
+title: ChatGPT Subscription Direct
+description: Adds an experimental provider that uses direct ChatGPT OAuth and the ChatGPT subscription backend without Codex.
+version: 0.2.0
+always_enabled: false
+settings_sections:
+  - agent
+per_project_config: false
+per_agent_config: false

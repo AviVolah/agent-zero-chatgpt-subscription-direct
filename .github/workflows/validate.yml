@@ -1,0 +1,38 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Validate bridge
+        run: npm run validate
+
+      - name: Check bash scripts
+        if: runner.os != 'Windows'
+        run: |
+          bash -n bridge.sh
+          bash -n install.sh
+          bash -n uninstall.sh
+          bash -n release.sh
+
+      - name: Build release bundle
+        run: npm run package-release

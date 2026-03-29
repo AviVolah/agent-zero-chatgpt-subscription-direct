@@ -1,0 +1,34 @@
+{
+  "name": "agent-zero-chatgpt-auth-bridge",
+  "version": "0.2.0",
+  "description": "Experimental Agent Zero bridge and plugin for ChatGPT subscription auth.",
+  "private": false,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "agent-zero",
+    "chatgpt",
+    "oauth",
+    "docker",
+    "bridge"
+  ],
+  "scripts": {
+    "validate": "node cli.mjs validate",
+    "start": "node cli.mjs start",
+    "stop": "node cli.mjs stop",
+    "restart": "node cli.mjs restart",
+    "status": "node cli.mjs status",
+    "bootstrap": "node cli.mjs bootstrap",
+    "install-plugin": "node cli.mjs install-plugin",
+    "remove-plugin": "node cli.mjs remove-plugin",
+    "bootstrap-install": "node cli.mjs bootstrap-install",
+    "install-task": "node cli.mjs install-task",
+    "setup": "node cli.mjs setup",
+    "uninstall": "node cli.mjs uninstall",
+    "package-release": "node cli.mjs package-release",
+    "clean": "node cli.mjs clean"
+  }
+}

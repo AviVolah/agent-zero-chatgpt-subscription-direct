@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ACTION="${1:-status}"
+shift || true
+
+CONTAINER_NAME="${CONTAINER_NAME:-}"
+CONTAINER_BRIDGE_HOST="${CONTAINER_BRIDGE_HOST:-}"
+BRIDGE_PORT="${BRIDGE_PORT:-4142}"
+TASK_NAME="AgentZeroChatGPTAuthBridge"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PID_FILE="$ROOT/bridge.pid"
+OUT_LOG="$ROOT/bridge.out.log"
+ERR_LOG="$ROOT/bridge.err.log"
+SERVER_FILE="$ROOT/server.mjs"
+PLUGIN_SOURCE="$ROOT/plugin"
+STAGING_ROOT="$ROOT/.generated"
+STAGED_PLUGIN="$STAGING_ROOT/chatgpt_subscription_direct"
+PLUGIN_TARGET="/a0/usr/plugins/chatgpt_subscription_direct"
+
+get_bridge_pid() {
+  if [[ ! -f "$PID_FILE" ]]; then
+    return 1
+  fi
+
+  local pid
+  pid="$(tr -d '[:space:]' < "$PID_FILE")"
+  if [[ -z "$pid" ]]; then
+    rm -f "$PID_FILE"
+    return 1
+  fi
+
+  if kill -0 "$pid" 2>/dev/null; then
+    printf '%s\n' "$pid"
+    return 0
+  fi
+
+  rm -f "$PID_FILE"
+  return 1
+}
+
+start_bridge() {
+  if pid="$(get_bridge_pid)"; then
+    echo "Bridge already running with PID $pid."
+    return
+  fi
+
+  nohup node "$SERVER_FILE" >"$OUT_LOG" 2>"$ERR_LOG" &
+  local pid=$!
+  printf '%s' "$pid" > "$PID_FILE"
+  echo "Bridge started with PID $pid."
+}
+
+stop_bridge() {
+  if ! pid="$(get_bridge_pid)"; then
+    echo "Bridge is not running."
+    return
+  fi
+
+  kill "$pid" 2>/dev/null || true
+  rm -f "$PID_FILE"
+  echo "Bridge stopped."
+}
+
+show_status() {
+  if pid="$(get_bridge_pid)"; then
+    echo "Bridge is running with PID $pid."
+    node --input-type=module - <<'EOF'
+const response = await fetch(`http://127.0.0.1:${process.env.BRIDGE_PORT || "4142"}/ui/config`);
+if (!response.ok) {
+  throw new Error(`status failed with ${response.status}`);
+}
+const config = await response.json();
+console.log(`Version: ${config.version}`);
+console.log(`Storage: ${config.storageMode}`);
+console.log(`API key: ${config.apiKey}`);
+console.log(`Authenticated: ${config.authenticated}`);
+EOF
+  else
+    echo "Bridge is stopped."
+  fi
+}
+
+install_autostart() {
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    local launch_agents_dir="$HOME/Library/LaunchAgents"
+    local plist_path="$launch_agents_dir/com.agentzero.chatgpt-auth-bridge.plist"
+    mkdir -p "$launch_agents_dir"
+    cat >"$plist_path" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>Label</key>
+    <string>com.agentzero.chatgpt-auth-bridge</string>
+    <key>ProgramArguments</key>
+    <array>
+      <string>node</string>
+      <string>$SERVER_FILE</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>$ROOT</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$OUT_LOG</string>
+    <key>StandardErrorPath</key>
+    <string>$ERR_LOG</string>
+  </dict>
+</plist>
+EOF
+    launchctl unload "$plist_path" >/dev/null 2>&1 || true
+    launchctl load "$plist_path"
+    echo "LaunchAgent installed."
+    return
+  fi
+
+  if command -v systemctl >/dev/null 2>&1; then
+    local systemd_dir="$HOME/.config/systemd/user"
+    local service_path="$systemd_dir/agent-zero-chatgpt-auth-bridge.service"
+    mkdir -p "$systemd_dir"
+    cat >"$service_path" <<EOF
+[Unit]
+Description=Agent Zero ChatGPT Auth Bridge
+
+[Service]
+Type=simple
+WorkingDirectory=$ROOT
+ExecStart=$(command -v node) $SERVER_FILE
+Restart=always
+RestartSec=2
+StandardOutput=append:$OUT_LOG
+StandardError=append:$ERR_LOG
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now agent-zero-chatgpt-auth-bridge.service
+    echo "systemd user service installed."
+    return
+  fi
+
+  echo "Autostart is not configured automatically on this platform."
+}
+
+remove_autostart() {
+  if [[ "$OSTYPE" == "darwin"* ]]; then
+    local plist_path="$HOME/Library/LaunchAgents/com.agentzero.chatgpt-auth-bridge.plist"
+    launchctl unload "$plist_path" >/dev/null 2>&1 || true
+    rm -f "$plist_path"
+    echo "LaunchAgent removed."
+    return
+  fi
+
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now agent-zero-chatgpt-auth-bridge.service >/dev/null 2>&1 || true
+    rm -f "$HOME/.config/systemd/user/agent-zero-chatgpt-auth-bridge.service"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    echo "systemd user service removed."
+    return
+  fi
+
+  echo "No autostart integration to remove on this platform."
+}
+
+get_agent_zero_containers() {
+  docker ps --format '{{.Names}}	{{.Image}}' | awk -F '\t' '$2 ~ /agent-zero/ { print $1 }'
+}
+
+resolve_container_name() {
+  if [[ -n "$CONTAINER_NAME" ]]; then
+    printf '%s\n' "$CONTAINER_NAME"
+    return
+  fi
+
+  mapfile -t containers < <(get_agent_zero_containers)
+  if [[ "${#containers[@]}" -eq 1 ]]; then
+    printf '%s\n' "${containers[0]}"
+    return
+  fi
+  if [[ "${#containers[@]}" -eq 0 ]]; then
+    echo "No running Agent Zero container was found. Set CONTAINER_NAME." >&2
+    exit 1
+  fi
+
+  echo "Multiple Agent Zero containers were found: ${containers[*]}. Set CONTAINER_NAME." >&2
+  exit 1
+}
+
+invoke_container_python() {
+  local resolved_container_name="$1"
+  local code="$2"
+  mkdir -p "$STAGING_ROOT"
+  local tmp_file="$STAGING_ROOT/container-check.py"
+  printf '%s\n' "$code" > "$tmp_file"
+  docker cp "$tmp_file" "${resolved_container_name}:/tmp/agent-zero-chatgpt-auth-bridge-check.py" >/dev/null
+  docker exec "$resolved_container_name" sh -lc "python3 /tmp/agent-zero-chatgpt-auth-bridge-check.py"
+  docker exec "$resolved_container_name" sh -lc "rm -f /tmp/agent-zero-chatgpt-auth-bridge-check.py" >/dev/null
+}
+
+test_container_bridge_host() {
+  local resolved_container_name="$1"
+  local bridge_host_name="$2"
+  local code
+  code=$(cat <<EOF
+import socket
+socket.create_connection(("$bridge_host_name", $BRIDGE_PORT), 3).close()
+print("ok")
+EOF
+)
+  if invoke_container_python "$resolved_container_name" "$code" 2>/dev/null | grep -q '^ok$'; then
+    return 0
+  fi
+  return 1
+}
+
+get_container_gateway() {
+  local resolved_container_name="$1"
+  local code
+  code=$(cat <<'EOF'
+import socket
+import struct
+for line in open("/proc/net/route", "r", encoding="utf-8").read().splitlines()[1:]:
+    fields = line.strip().split()
+    if len(fields) > 2 and fields[1] == "00000000":
+        print(socket.inet_ntoa(struct.pack("<L", int(fields[2], 16))))
+        break
+EOF
+)
+  invoke_container_python "$resolved_container_name" "$code" 2>/dev/null | head -n 1 || true
+}
+
+resolve_container_bridge_host() {
+  local resolved_container_name="$1"
+
+  if [[ -n "$CONTAINER_BRIDGE_HOST" ]]; then
+    printf '%s\n' "$CONTAINER_BRIDGE_HOST"
+    return
+  fi
+
+  local gateway
+  gateway="$(get_container_gateway "$resolved_container_name")"
+  local candidates=("host.docker.internal")
+  if [[ -n "$gateway" ]]; then
+    candidates+=("$gateway")
+  fi
+
+  for candidate in "${candidates[@]}"; do
+    if test_container_bridge_host "$resolved_container_name" "$candidate"; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+
+  echo "Could not reach the local bridge from the container. Tried: ${candidates[*]}. Set CONTAINER_BRIDGE_HOST." >&2
+  exit 1
+}
+
+new_staged_plugin() {
+  local api_base="$1"
+  rm -rf "$STAGED_PLUGIN"
+  mkdir -p "$STAGED_PLUGIN"
+  cp -R "$PLUGIN_SOURCE"/. "$STAGED_PLUGIN"/
+  cat >"$STAGED_PLUGIN/conf/model_providers.yaml" <<EOF
+chat:
+  chatgpt_subscription_direct:
+    name: ChatGPT Subscription Direct
+    litellm_provider: openai
+    models_list:
+      endpoint_url: "/models"
+    kwargs:
+      api_base: $api_base
+EOF
+}
+
+install_plugin() {
+  local resolved_container_name bridge_host api_base
+  resolved_container_name="$(resolve_container_name)"
+  bridge_host="$(resolve_container_bridge_host "$resolved_container_name")"
+  api_base="http://$bridge_host:$BRIDGE_PORT/v1"
+  new_staged_plugin "$api_base"
+
+  docker exec "$resolved_container_name" sh -lc "rm -rf $PLUGIN_TARGET" >/dev/null
+  docker cp "$STAGED_PLUGIN" "${resolved_container_name}:$PLUGIN_TARGET"
+  docker restart "$resolved_container_name" >/dev/null
+
+  echo "Plugin installed into $resolved_container_name and the container was restarted."
+  echo "Configured api_base: $api_base"
+}
+
+remove_plugin() {
+  local resolved_container_name
+  resolved_container_name="$(resolve_container_name)"
+  docker exec "$resolved_container_name" sh -lc "rm -rf $PLUGIN_TARGET" >/dev/null
+  docker restart "$resolved_container_name" >/dev/null
+  echo "Plugin removed from $resolved_container_name and the container was restarted."
+}
+
+bootstrap_bridge() {
+  start_bridge
+  sleep 1
+  install_autostart
+  show_status
+}
+
+bootstrap_install() {
+  start_bridge
+  sleep 1
+  install_autostart
+  install_plugin
+  show_status
+}
+
+case "$ACTION" in
+  start) start_bridge ;;
+  stop) stop_bridge ;;
+  restart) stop_bridge; sleep 1; start_bridge ;;
+  status) show_status ;;
+  bootstrap) bootstrap_bridge ;;
+  install-plugin) install_plugin ;;
+  remove-plugin) remove_plugin ;;
+  bootstrap-install) bootstrap_install ;;
+  install-task) install_autostart ;;
+  remove-task) remove_autostart ;;
+  *)
+    echo "Unknown action: $ACTION" >&2
+    exit 1
+    ;;
+esac
